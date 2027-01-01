@@ -52,7 +52,7 @@ const coverBox = (t, cls = 'cover') => t.cover ? `<div class="${cls}" style="bac
 // Wheel ---------------------------------------------------------------------------
 const THEMES = { Disc: ['#0d0e12', '#c9d4ff'], Blood: ['#1a0509', '#ff5c77'], Slime: ['#0a130c', '#b8f53d'], Cobalt: ['#0b0f2e', '#7f95ff'], Loosies: ['#171717', '#ff8a5c'] };
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-function dress(t) { const r = document.documentElement; if (!THEMES[t] || r.dataset.theme === t) return; r.dataset.theme = t; $('meta[name=theme-color]').content = THEMES[t][0]; store.set('burner-theme', t); }
+function dress(t) { const r = document.documentElement; if (!THEMES[t] || r.dataset.theme === t) return; r.dataset.theme = t; $('meta[name=theme-color]').content = THEMES[t][0]; store.set('burner-look', t); }
 let IDLE = ['Nettspend', 'xaviersobased', 'OsamaSon', 'Che', 'fakemink', 'EsDeeKid', 'Molly Santana', 'Nino Paid', 'slayr', 'Lucy Bedroque', 'prettifun', 'Sk8star'], ticked = -1, face = null, faceKey = '';
 function paintFace(names, size) { // the wheel is drawn once per spin, then only rotated
   const c = document.createElement('canvas'), R = size / 2, x = c.getContext('2d'), a = 2 * Math.PI / names.length; c.width = c.height = size;
@@ -341,4 +341,4 @@ function draw() { if (!seat || !S) return door(); (isHost ? HOST : PLAYER)[S.pha
 setInterval(() => { if (S?.phase !== 'making') document.title = 'Burner'; syncAudio(); }, 500);
 addEventListener('beforeunload', e => { if (uploading) e.preventDefault(); });
 api('/api/info').then(i => { info = i; if (i.names.length > 12) IDLE = [...i.names].sort(() => Math.random() - .5).slice(0, 20); if (S) draw(); }).catch(() => {});
-dress(store.get('burner-theme') || 'Disc'); draw(); poll();
+dress(store.get('burner-look') || 'Disc'); draw(); poll();
