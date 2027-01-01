@@ -36,7 +36,7 @@ function save(room) {
 function newRoom() {
   if (rooms.size >= MAX_ROOMS) throw new Oops('The server is full. Try again later.', 503);
   let code; do code = Array.from({ length: 4 }, () => pick([...'BCDFGHJKLMNPQRSTVWXZ'])).join(''); while (rooms.has(code));
-  const room = { code, hostKey: id(16), phase: 'lobby', theme: 'Disc', minutes: 35, rerolls: 1, lanes: LANES.slice(), players: [], order: [], idx: 0, votes: {}, revealed: false, play: { on: false, pos: 0, at: 0 }, endsAt: 0, used: [], round: 0, v: 0 };
+  const room = { code, hostKey: id(16), phase: 'lobby', theme: 'Disc', minutes: 35, rerolls: 1, lanes: LANES.slice(), players: [], order: [], idx: 0, votes: {}, play: { on: false, pos: 0, at: 0 }, endsAt: 0, used: [], round: 0, v: 0 };
   fs.mkdirSync(path.join(DATA, code), { recursive: true });
   rooms.set(code, room); save(room); return room;
 }
@@ -72,20 +72,18 @@ function dropSong(room, p) {
 function startRound(room) {
   for (const p of room.players) { dropSong(room, p); p.holdUntil = 0; p.rerolls = room.rerolls; p.artist = null; }
   room.wheel = { queue: room.players.map(p => p.id), cur: null, since: Date.now() };
-  Object.assign(room, { phase: 'wheel', endsAt: 0, round: room.round + 1, votes: {}, order: [], idx: 0, revealed: false });
+  Object.assign(room, { phase: 'wheel', endsAt: 0, round: room.round + 1, votes: {}, order: [], idx: 0 });
 }
 function startListening(room) {
   const list = room.players.filter(p => p.song).map(p => p.id);
   for (let i = list.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [list[i], list[j]] = [list[j], list[i]]; }
-  Object.assign(room, { phase: list.length ? 'listening' : 'results', order: list, idx: 0, revealed: false, play: { on: false, pos: 0, at: 0 } });
+  Object.assign(room, { phase: list.length ? 'listening' : 'results', order: list, idx: 0, play: { on: false, pos: 0, at: 0 } });
 }
-const avg = l => l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0;
-function scores(room) {
-  return room.order.map(pid => {
-    const v = Object.values(room.votes[pid] || {});
-    const hard = avg(v.filter(x => x.hard).map(x => x.hard)), fit = avg(v.filter(x => x.fit).map(x => x.fit));
-    return { id: pid, hard: +hard.toFixed(2), fit: +fit.toFixed(2), total: Math.round((hard + fit) * 10), votes: v.length };
-  }).sort((a, b) => b.total - a.total || b.hard - a.hard);
+// Everyone picks one favourite. You can't pick your own, unless it's a two-song round where that would force a tie.
+const mayPick = (room, me, pid) => room.order.includes(pid) && (pid !== me.id || room.order.length < 3);
+function tally(room) {
+  const got = Object.values(room.votes);
+  return room.order.map(id => ({ id, votes: got.filter(v => v === id).length })).sort((a, b) => b.votes - a.votes);
 }
 
 setInterval(() => {
@@ -120,12 +118,15 @@ function view(room, me, isHost) {
   if (isHost) out.host = true;
   if (me) out.me = { id: me.id, name: me.name, color: me.color, artist: hidden(me) ? null : me.artist, rerolls: me.rerolls, queued: room.phase === 'wheel' && room.wheel.queue.includes(me.id), song: me.song && { title: me.song.title, cover: me.song.cover, audio: me.song.audio } };
   if (room.phase === 'listening') {
-    const pid = room.order[room.idx], p = room.players.find(x => x.id === pid), votes = room.votes[pid] || {};
-    out.track = { n: room.idx + 1, of: room.order.length, key: pid, ...song(p), by: { name: p.name, color: p.color }, play: room.play, revealed: room.revealed, voted: Object.keys(votes).filter(k => votes[k].hard && votes[k].fit) };
-    if (me) { out.track.mine = me.id === pid; out.track.vote = votes[me.id] || {}; }
-    if (room.revealed) out.track.score = scores(room).find(s => s.id === pid);
+    const pid = room.order[room.idx], p = room.players.find(x => x.id === pid);
+    out.track = { n: room.idx + 1, of: room.order.length, key: pid, ...song(p), by: { name: p.name, color: p.color }, play: room.play };
+    if (me) out.track.mine = me.id === pid;
   }
-  if (done) out.results = scores(room).map(s => { const p = room.players.find(x => x.id === s.id); return { ...s, name: p.name, color: p.color, ...song(p) }; });
+  if (room.phase === 'voting') {
+    out.songs = room.order.map(id => { const p = room.players.find(x => x.id === id); return { id, name: p.name, color: p.color, ...song(p), can: !!me && mayPick(room, me, id) }; });
+    out.voted = Object.keys(room.votes); if (me) out.me.vote = room.votes[me.id] || null;
+  }
+  if (done) out.results = tally(room).map(s => { const p = room.players.find(x => x.id === s.id); return { ...s, name: p.name, color: p.color, ...song(p) }; });
   return out;
 }
 
@@ -148,16 +149,15 @@ const hostCmds = {
   addTime(room, b) { if (room.phase === 'making') room.endsAt = Math.max(Date.now(), room.endsAt) + Math.min(30, Math.max(1, +b.minutes || 5)) * 60e3; },
   endEarly(room) { if (room.phase === 'making') { room.endsAt = Date.now(); if (!room.players.some(p => p.holdUntil > Date.now())) startListening(room); } },
   play(room, b) { if (room.phase === 'listening') room.play = { on: !!b.on, pos: Math.max(0, +b.pos || 0), at: Date.now() }; },
-  reveal(room) { if (room.phase === 'listening') room.revealed = true; },
   next(room) {
     if (room.phase !== 'listening') return;
-    if (!room.revealed) { room.revealed = true; return; }
-    room.revealed = false; room.play = { on: false, pos: 0, at: 0 };
-    if (++room.idx >= room.order.length) room.phase = 'results';
+    room.play = { on: false, pos: 0, at: 0 };
+    if (room.idx + 1 < room.order.length) room.idx++; else room.phase = room.order.length > 1 ? 'voting' : 'results';
   },
+  finish(room) { if (room.phase === 'voting') { if (!Object.keys(room.votes).length) throw new Oops('Nobody has voted yet.'); room.phase = 'results'; } },
   again(room) { if (room.phase === 'results') { for (const p of room.players) { dropSong(room, p); p.artist = null; } room.phase = 'lobby'; room.order = []; } },
   kick(room, b) {
-    const p = room.players.find(x => x.id === b.id); if (!p || room.phase === 'listening' || room.phase === 'results') return;
+    const p = room.players.find(x => x.id === b.id); if (!p || ['listening', 'voting', 'results'].includes(room.phase)) return;
     dropSong(room, p); room.players = room.players.filter(x => x !== p);
     if (room.wheel) room.wheel.queue = room.wheel.queue.filter(x => x !== p.id);
   },
@@ -186,10 +186,8 @@ const playerCmds = {
     if (old) for (const f of [old.audio, old.cover]) if (f && f !== audio && f !== cover) fs.rm(path.join(DATA, room.code, f), () => {});
   },
   vote(room, b, me) {
-    if (room.phase !== 'listening' || room.revealed) throw new Oops('Voting is closed for this one.');
-    const pid = room.order[room.idx]; if (pid === me.id || b.key !== pid) return;
-    const n = Math.round(+b.value); if (!['hard', 'fit'].includes(b.kind) || !(n >= 1 && n <= 5)) return;
-    ((room.votes[pid] ||= {})[me.id] ||= {})[b.kind] = n;
+    if (room.phase !== 'voting') throw new Oops('Voting is closed.');
+    if (!mayPick(room, me, b.pick)) throw new Oops("You can't vote for your own song."); room.votes[me.id] = b.pick;
   },
 };
 

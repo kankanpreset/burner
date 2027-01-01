@@ -21,7 +21,7 @@ Upload this folder to a GitHub repo, then on [Render](https://render.com) choose
 
 - **Wheel:** players tap SPIN one at a time, and every screen shows the same spin. If someone doesn't tap within about 12 seconds it spins for them. Each player gets one re-spin by default, until the host starts the clock.
 - **Making:** players upload a song and a title, plus a cover if they have one. They can swap the file until time runs out. An upload that started in time is allowed to finish.
-- **Listening:** for each song, everyone but its maker rates "Does it go hard?" and "Does it sound like them?" from 1 to 5. The two averages make a score out of 100.
+- **Listening and voting:** the host plays every song, then everyone votes for the best one. You can't pick your own, unless only two songs were turned in. Most votes wins, and ties share the win.
 - **Results:** the host can download every song in one zip. Playing again deletes the last round's songs.
 
 ## Change things
