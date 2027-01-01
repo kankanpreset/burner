@@ -1,0 +1,8 @@
+{
+  "name": "burner",
+  "version": "1.1.0",
+  "description": "Spin for an underground artist, make a song in their style, play them all back and vote.",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
