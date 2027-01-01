@@ -72,7 +72,7 @@ function paintFace(names, size) { // the wheel is drawn once per spin, then only
   return c;
 }
 // One spin, 0 to 1: a small wind-up backwards, a hard launch, then a long slow crawl to the answer.
-const WIND = .06, PUSH = .1, DRAG = 3.4, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const WIND = .06, PUSH = .1, DRAG = 3.4;
 function travel(t) {
   if (t < WIND) return -.012 * Math.sin(t / WIND * Math.PI / 2);
   const s = (t - WIND) / (1 - WIND), tail = (1 - PUSH) / (DRAG + 1), all = PUSH / 2 + tail;
@@ -87,20 +87,18 @@ function drawWheel() {
   if (c.width !== size) c.width = c.height = size;
   const cur = S.wheel?.cur, names = cur?.names || IDLE, a = 2 * Math.PI / names.length, key = size + names.join() + document.fonts.status + document.documentElement.dataset.theme;
   if (key !== faceKey) { faceKey = key; face = paintFace(names, size); }
-  const x = c.getContext('2d'), R = size / 2; let angle = now() / 9000, zoom = 1, lit = 0;
+  const x = c.getContext('2d'), R = size / 2; let angle = now() / 9000, lit = 0;
   if (cur) {
     const t = Math.min(1, Math.max(0, (now() - cur.at) / cur.dur)), after = (now() - cur.at - cur.dur) / 1000;
     angle = -(cur.win + cur.lean) * a - (1 - travel(t)) * Math.PI * 2 * 9;
-    if (!calm) zoom = 1 + .75 * smooth((t - .5) / .3) * (1 - smooth(after / .7 - .9));   // lean in for the crawl, back out for the result
     lit = smooth(after / .35);
     const step = Math.floor(angle / a + .5); if (step !== ticked) { ticked = step; if (t > 0 && t < 1) { flap = Math.min(1, flap + .8); if (isHost) tick(); } }
-    $('#hub').classList.toggle('away', t > 0 && (t < 1 || after < 1));
-    if (t === 1 && landedFor !== cur.at) { landedFor = cur.at; if (isHost && after < 1) chime(); draw(); }
+        if (t === 1 && landedFor !== cur.at) { landedFor = cur.at; if (isHost && after < 1) chime(); draw(); }
   }
   flap *= .86; $('#flap').style.transform = `translateY(-50%) rotate(${-26 * flap}deg)`;
   const moved = Math.abs(angle - last); last = angle;
   x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, size, size);
-  x.translate(R + R * .94, R); x.scale(zoom, zoom); x.translate(-R * .94, 0);   // grow from the pointer
+  x.translate(R, R);
   const blur = cur && moved > .035 && moved < 1.5 ? Math.min(7, Math.ceil(moved / .02)) : 1;
   for (let i = 0; i < blur; i++) { x.save(); x.globalAlpha = 1 / (i + 1); x.rotate(angle - moved * i / blur); x.drawImage(face, -R, -R); x.restore(); }
   if (lit) { // everything but the winner goes dark
@@ -151,21 +149,45 @@ function makeState() {
   const m = me(); if (uploading) return;
   $('#send').textContent = m.song ? 'Update it' : 'Turn it in'; $('#send').disabled = S.landing; $('#state').textContent = S.landing ? "Time's up." : m.song ? `"${m.song.title}" is turned in. You can swap it until time runs out.` : '';
 }
-function voteBox() {
-  const t = S.track; if (t.mine) return set('#vote', `<div><h2>This one is yours</h2><p class="soft">Act natural while they vote.</p></div>`);
-  const rate = (k, name, lo, hi) => `<div class="rate"><b>${name}</b><div role="group" aria-label="${name}">${[1, 2, 3, 4, 5].map(n => `<button data-k="${k}" data-n="${n}" aria-pressed="${t.vote[k] === n}" class="${t.vote[k] >= n ? 'on' : ''}">${n}</button>`).join('')}</div><small><span>${lo}</span><span>${hi}</span></small></div>`;
-  set('#vote', rate('hard', 'Does it go hard?', 'Skip', 'On repeat') + rate('fit', `Does it sound like ${esc(t.artist.name)}?`, 'Not even close', 'Could be a leak'));
-  $('#vote').onclick = e => { const b = e.target.closest('[data-k]'); if (b) cmd('vote', { key: t.key, kind: b.dataset.k, value: +b.dataset.n }); };
+// The ballot: every song side by side, pick one. The little button replays a song on this device only.
+const ballotHtml = '<h1>Who had the best song?</h1><p class="soft" id="said"></p><ul class="ballot" id="ballot"></ul>';
+function ballotWire() {
+  audio.pause();
+  $('#ballot').onclick = e => {
+    const h = e.target.closest('[data-hear]'), v = e.target.closest('[data-pick]');
+    if (h) { const src = media(h.dataset.hear); if (audio.src.endsWith(src) && !audio.paused) return audio.pause(); if (!audio.src.endsWith(src)) audio.src = src; audio.play().catch(() => toast("This browser can't play that file. Try Chrome.")); }
+    else if (v) cmd('vote', { pick: v.dataset.pick });
+  };
 }
-const verdict = t => { const s = t.score, m = (n, v) => `<div class="meter"><span>${n}</span><b>${v.toFixed(1)}</b><i style="--v:${v / 5}"></i></div>`; return `<div class="verdict"><div class="score">${s.total}</div><div class="stack">${m('Goes hard', s.hard)}${m(`Sounds like ${esc(t.artist.name)}`, s.fit)}<span class="soft">${s.votes} ${s.votes === 1 ? 'vote' : 'votes'}</span></div></div>`; };
+function ballotState() {
+  set('#ballot', S.songs.map(t => { const on = S.me?.vote === t.id; return `<li class="${on ? 'on' : ''}">${cd({ color: t.color, id: t.id }, '', t.title, t.cover)}<button class="play" data-hear="${esc(t.audio)}" aria-label="Play ${esc(t.title)}"></button><h3>${esc(t.title)}</h3><p>${esc(t.name)} as <b>${esc(t.artist.name)}</b></p>${t.can ? `<button class="${on ? '' : 'alt'} wide" data-pick="${t.id}" aria-pressed="${on}">${on ? 'Your pick' : 'Vote'}</button>` : S.me ? '<span class="own">Your song</span>' : ''}</li>`; }).join(''));
+  $('#said').textContent = !S.me ? 'Everyone votes on their own device.' : S.me.vote ? "Vote is in. You can still change it." : S.songs.length < 3 ? 'Pick one.' : "Pick one. You can't pick your own.";
+}
+const votes = n => `${n} ${n === 1 ? 'vote' : 'votes'}`;
+const champs = () => S.results.filter(r => r.votes === S.results[0].votes);
+function winnerHtml() { // ties share the middle; tap a disc to hear that one
+  const w = champs(), a = w[0]; if (!a) return '<h1>Nobody turned in a song</h1>';
+  const names = w.map(r => esc(r.name)).join(w.length > 2 ? ', ' : ' and ');
+  return `<h2>${w.length > 1 ? `${names} tie` : `${names} wins`}</h2><div class="champs">${w.map((r, i) => `<button class="bare" data-champ="${i}" aria-label="Play ${esc(r.title)}">${bigDisc(r, r.color, w.length > 1 ? 'tied' : 'winner', !i)}</button>`).join('')}</div><div class="what"><h1 id="wTitle"></h1><p id="wLine"></p></div>${deck}`;
+}
+function winnerWire(play) {
+  const w = champs(); if (!w.length) return audio.pause(); deckWire();
+  const show = (i, go) => {
+    $('#disc')?.removeAttribute('id'); const d = $(`[data-champ="${i}"] .cd`), r = w[i]; d.id = 'disc'; d.classList.add('spinning');
+    $('#wTitle').textContent = r.title; $('#wLine').textContent = `${r.name} in the style of ${r.artist.name}, ${votes(r.votes)}`;
+    audio.src = media(r.audio); if (go) audio.play().catch(() => {});
+  };
+  $('.champs').onclick = e => { const b = e.target.closest('[data-champ]'); if (!b) return; if (b.querySelector('#disc')) $('#pp').click(); else show(+b.dataset.champ, true); };
+  show(0, play);
+}
 function wheelButtons() {
   const got = me() && known(S.players.find(p => p.id === me().id)), re = $('#re');
   re.hidden = !(got && me().rerolls > 0 && !me().queued); re.textContent = `Re-spin mine (${me()?.rerolls} left)`;
 }
-const board = (list = S.results, from = 1) => list.map((r, i) => `<li><b class="n">${i + from}</b>${cd({ color: r.color, id: r.id }, '', r.title, r.cover)}<div><h3>${esc(r.title)}</h3><span>${esc(r.name)} as ${esc(r.artist.name)}</span></div><b class="pts">${r.total}</b></li>`).join('');
+const board = (list = S.results, from = 1) => list.map((r, i) => `<li><b class="n">${i + from}</b>${cd({ color: r.color, id: r.id }, '', r.title, r.cover)}<div><h3>${esc(r.title)}</h3><span>${esc(r.name)} as ${esc(r.artist.name)}</span></div><b class="pts">${votes(r.votes)}</b></li>`).join('');
 
 const head = (right = '') => `<header>${logo}${right}</header>`;
-const bigDisc = (t, color, cls = '') => `<div id="disc" class="cd big-cd ${cls} ${t.cover ? 'art' : ''}" style="--c:${color}${t.cover ? `;--art:url('${media(t.cover)}')` : ''}">${t.cover ? '' : `<span class="pen" style="font-size:${inkSize(t.title) * .8}cqw">${esc(t.title)}</span>`}</div>`;
+const bigDisc = (t, color, cls = '', main = true) => `<div ${main ? 'id="disc"' : ''} class="cd big-cd ${cls} ${t.cover ? 'art' : ''}" style="--c:${color}${t.cover ? `;--art:url('${media(t.cover)}')` : ''}">${t.cover ? '' : `<span class="pen" style="font-size:${inkSize(t.title) * .8}cqw">${esc(t.title)}</span>`}</div>`;
 const deck = '<div class="deck"><button class="play" id="pp" aria-label="Play or pause"></button><span id="cur">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position"><span id="dur"></span></div>';
 function deckWire() {
   on('#pp', () => { if (audio.paused) audio.play().catch(() => toast("This browser can't play that file. Try Chrome.")); else audio.pause(); });
@@ -218,28 +240,27 @@ const HOST = {
   },
   listening() {
     const t = S.track;
-    screen('listen' + S.round + t.key, `<section class="tv">${head(`<span>Song ${t.n} of ${t.of}</span>`)}<div class="col">${bigDisc(t, t.by.color)}<div class="what"><h1>${esc(t.title)}</h1><p>${esc(t.by.name)} in the style of <b>${esc(t.artist.name)}</b></p></div>${deck}<div id="vote" class="votes"></div><div id="voters"></div><button id="next"></button></div></section>`, () => {
+    screen('listen' + S.round + t.key, `<section class="tv">${head(`<span>Song ${t.n} of ${t.of}</span>`)}<div class="col">${bigDisc(t, t.by.color)}<div class="what"><h1>${esc(t.title)}</h1><p>${esc(t.by.name)} in the style of <b>${esc(t.artist.name)}</b></p></div>${deck}<button id="next"></button></div></section>`, () => {
       audio.src = media(t.audio); audio.currentTime = 0;
       deckWire();
-      on('#next', () => { if (S.track.revealed) audio.pause(); cmd('next'); });
+      on('#next', () => { audio.pause(); cmd('next'); });
     });
-    if (t.revealed) set('#vote', verdict(t)); else if (S.me) voteBox(); else set('#vote', '');
-    set('#voters', t.revealed ? '' : `<p>${t.voted.length} of ${S.players.length - 1} have voted</p><div class="row">${S.players.filter(p => p.id !== t.key).map(p => `<span class="${t.voted.includes(p.id) ? '' : 'off'}">${person(p)}</span>`).join('')}</div>`);
-    $('#next').textContent = !t.revealed ? 'Show the score' : t.n < t.of ? 'Next song' : 'Final results';
+    $('#next').textContent = t.n < t.of ? 'Next song' : t.of > 1 ? 'Start the vote' : 'Show the winner';
+  },
+  voting() {
+    screen('vote' + S.round, `<section class="tv">${head(`<span>Code <b>${S.code}</b></span>`)}<div class="col wide-col">${ballotHtml}<div id="voters"></div><button id="finish">Show the winner</button></div></section>`, () => { ballotWire(); on('#finish', () => cmd('finish')); });
+    ballotState(); const n = S.voted.length;
+    set('#voters', `<p>${n === S.players.length ? 'Everybody has voted' : `${n} of ${S.players.length} have voted`}</p><div class="row">${S.players.map(p => `<span class="${S.voted.includes(p.id) ? '' : 'off'}">${person(p)}</span>`).join('')}</div>`);
+    $('#finish').disabled = !n; $('#finish').classList.toggle('alt', n < S.players.length);
   },
   results() {
-    const w = S.results[0], rest = S.results.slice(1);
-    screen('results' + S.round, `<section class="tv">${head(`<div class="row"><a class="btn alt" href="/api/zip?code=${S.code}&key=${seat.key}" download>Download every song</a><button id="again">Play again</button></div>`)}<div class="col">${w ? `<h2>${esc(w.name)} wins</h2>${bigDisc(w, w.color, 'winner')}<div class="what"><h1>${esc(w.title)}</h1><p>In the style of <b>${esc(w.artist.name)}</b>, ${w.total} points</p></div>${deck}` : '<h1>Nobody turned in a song</h1>'}
-      ${rest.length ? `<ol class="board">${board(rest, 2)}</ol>` : ''}${awards()}<p class="soft">Playing again deletes these songs, so download them first.</p></div></section>`, () => {
-      on('#again', () => { audio.pause(); cmd('again'); }); if (!w) return audio.pause();
-      deckWire(); const src = media(w.audio); if (!audio.src.endsWith(src)) audio.src = src; audio.currentTime = 0; audio.play().catch(() => {});
+    const first = champs().length, rest = S.results.slice(first);
+    screen('results' + S.round, `<section class="tv">${head(`<div class="row"><a class="btn alt" href="/api/zip?code=${S.code}&key=${seat.key}" download>Download every song</a><button id="again">Play again</button></div>`)}<div class="col wide-col">${winnerHtml()}
+      ${rest.length ? `<ol class="board">${board(rest, first + 1)}</ol>` : ''}<p class="soft">Playing again deletes these songs, so download them first.</p></div></section>`, () => {
+      on('#again', () => { audio.pause(); cmd('again'); }); winnerWire(true);
     });
   },
 };
-function awards() {
-  const r = S.results; if (r.length < 2) return ''; const top = k => r.reduce((a, b) => b[k] > a[k] ? b : a);
-  return `<p class="awards">Hardest song: <b>${esc(top('hard').title)}</b><br>Best impression: <b>${esc(top('fit').name)}</b> as ${esc(top('fit').artist.name)}</p>`;
-}
 const nth = n => n + (n > 3 && n < 21 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 
 // Player --------------------------------------------------------------------------------
@@ -258,18 +279,18 @@ const PLAYER = {
   },
   listening() {
     const t = S.track;
-    screen('p-listen' + S.round + t.key, `<section class="phone">${bar()}<div class="playing">${cd({ color: t.by.color, id: t.key }, '', t.title, t.cover)}<div><h1>${esc(t.title)}</h1><p>${esc(t.by.name)} as <b>${esc(t.artist.name)}</b></p></div></div><button class="alt" id="hear"></button><div id="vote" class="votes"></div><p class="soft" id="said"></p></section>`, () => {
+    screen('p-listen' + S.round + t.key, `<section class="phone">${bar()}<div class="playing">${cd({ color: t.by.color, id: t.key }, '', t.title, t.cover)}<div><h1>${esc(t.title)}</h1><p>${esc(t.by.name)} as <b>${esc(t.artist.name)}</b></p></div></div><button class="alt" id="hear"></button><p class="soft">${t.mine ? 'This one is yours. Act natural.' : 'Voting starts after the last song.'}</p></section>`, () => {
       audio.src = media(t.audio); audio.load();
       on('#hear', () => { listenHere = !listenHere; if (listenHere) audio.play().then(syncAudio, () => {}); else audio.pause(); draw(); });
     });
     $('#hear').textContent = listenHere ? 'Stop playing on this device' : "Can't hear the host? Play it here";
-    if (t.revealed) set('#vote', verdict(t)); else voteBox();
-    $('#said').textContent = !t.revealed && t.vote.hard && t.vote.fit ? 'Vote is in. You can still change it.' : '';
+  },
+  voting() {
+    screen('p-vote' + S.round, `<section class="phone">${bar()}${ballotHtml}</section>`, ballotWire); ballotState();
   },
   results() {
-    const i = S.results.findIndex(r => r.id === me().id), w = S.results[0];
-    screen('p-results' + S.round, `<section class="phone">${bar()}<h1>${i === 0 ? 'You won' : i > 0 ? `You came ${nth(i + 1)}` : 'No song this time'}</h1>${w ? `${bigDisc(w, w.color)}<div class="what"><h2>${esc(w.title)}</h2><p>${esc(w.name)} as <b>${esc(w.artist.name)}</b>, ${w.total} points</p></div>${deck}` : ''}<ol class="board">${board(S.results.slice(1), 2)}</ol><p class="soft">Stay here. The host can start another round.</p></section>`, () => {
-      if (!w) return audio.pause(); deckWire(); audio.src = media(w.audio); if (listenHere) audio.play().catch(() => {}); });
+    const i = S.results.findIndex(r => r.id === me().id), won = champs(), mine = S.results[i], place = mine && S.results.filter(r => r.votes > mine.votes).length + 1;
+    screen('p-results' + S.round, `<section class="phone">${bar()}<h1>${!mine ? 'No song this time' : place > 1 ? `You came ${nth(place)}` : won.length > 1 ? 'You tied for first' : 'You won'}</h1>${winnerHtml()}<ol class="board">${board(S.results.slice(won.length), won.length + 1)}</ol><p class="soft">Stay here. The host can start another round.</p></section>`, () => winnerWire(listenHere));
   },
 };
 function chooseAudio(f) { if (!f) return; if (f.size > 60e6) return toast('That song is over 60 MB. Export it as an MP3.'); pickAudio = f; $('#aName').textContent = f.name; if (!$('#title').value) { title = $('#title').value = f.name.replace(/\.\w+$/, '').slice(0, 60); } }
@@ -329,7 +350,8 @@ function door() {
 }
 function draw() { if (!seat || !S) return door(); (isHost ? HOST : PLAYER)[S.phase](); }
 
-(function frame() { // things that move between polls
+(function frame() {
+  if (S?.phase === 'voting') for (const b of document.querySelectorAll('[data-hear]')) { const p = !audio.paused && audio.src.endsWith(b.dataset.hear); if (b.dataset.p !== String(p)) { b.dataset.p = p; b.innerHTML = p ? ICON.pause : ICON.play; } } // things that move between polls
   if (S?.phase === 'wheel') drawWheel();
   if (S?.phase === 'making' && $('#time')) { const left = S.endsAt - now(), t = $('#time'), txt = clock(left); if (t.textContent !== txt) { t.textContent = txt; t.classList.toggle('low', left < 300e3); document.documentElement.style.setProperty('--burn', Math.min(1, Math.max(0, 1 - left / (S.minutes * 60e3))).toFixed(4)); document.title = txt + ' Burner'; } }
   if ((S?.phase === 'listening' || S?.phase === 'results') && $('#pp') && $('#disc')) {
